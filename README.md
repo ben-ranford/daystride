@@ -65,18 +65,6 @@ Records use deterministic revision ordering when two Macs concurrently edit the 
 
 Cross-device convergence and offline recovery are exercised using isolated local folders in automated tests. Real iCloud transport across two signed-in Macs requires access to both devices and their shared folder.
 
-## Dock icons
-
-<p>
-  <img src="Daystride/Assets.xcassets/AppIcon.appiconset/icon_128x128.png" width="86" alt="Letter">
-  <img src="Daystride/Assets.xcassets/EnamelIcon.appiconset/icon_128x128.png" width="86" alt="Enamel">
-  <img src="Daystride/Assets.xcassets/RunnerIcon.appiconset/icon_128x128.png" width="86" alt="Runner">
-</p>
-
-Letter, Enamel and Runner each include ten macOS icon sizes and scales. Letter is the bundled default. Settings remembers your Dock icon on this Mac.
-
 ## Contributing
 
 See the [contribution guide](CONTRIBUTING.md), [release process](RELEASING.md) and [MIT license](LICENSE).
-
-Daystride is an independent app inspired by [Blitzit](https://www.blitzit.app/help-center/introduction-to-blitzit).
