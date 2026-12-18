@@ -78,8 +78,13 @@ struct PlannerView: View {
         .onChange(of: model.pomodoroRequested) { _, _ in consumeRequests() }
         .onChange(of: showOnboarding) { _, shown in if !shown { consumeRequests() } }
         .onChange(of: destination) { _, _ in selectedTask = nil }
-        .onChange(of: model.replica.openTasks.map(\.id).sorted(by: { $0.uuidString < $1.uuidString })) { _, ids in
-            if let selectedTask, !ids.contains(selectedTask) { self.selectedTask = nil }
+        .onChange(of: model.replica.tasks) { _, _ in
+            let ids = model.replica.openTasks.map(\.id)
+            if let selectedTask, !ids.contains(selectedTask) {
+                if case .list(let projectID) = destination, model.replica.isProject(projectID),
+                   let task = model.replica.tasks[selectedTask], !task.deleted, task.listID == projectID { return }
+                self.selectedTask = nil
+            }
         }
     }
 
@@ -105,13 +110,14 @@ struct PlannerView: View {
                 nav("Today", "calendar", .today, count: model.plan.count)
                 nav("Backlog", "tray", .backlog, count: model.backlog.count)
                 nav("History", "clock.arrow.circlepath", .history)
-                Section("Lists") {
+                Section("Projects & Lists") {
                     ForEach(model.lists) { list in
-                        nav(list.name, list.id == TaskList.inboxID ? "tray" : "folder", .list(list.id))
+                        nav(list.name, list.id == TaskList.inboxID ? "tray" : (model.replica.isProject(list.id) ? "folder.badge.gearshape" : "folder"), .list(list.id))
                             .contextMenu {
                                 if list.id != TaskList.inboxID {
-                                    Button("Rename List") { listDraft = ListDraft(id: list.id, name: list.name) }
-                                    Button("Delete List", role: .destructive) {
+                                    let kind = model.replica.isProject(list.id) ? "Project" : "List"
+                                    Button("Rename \(kind)") { listDraft = ListDraft(id: list.id, name: list.name, isProject: model.replica.isProject(list.id)) }
+                                    Button("Delete \(kind)", role: .destructive) {
                                         model.deleteList(list.id)
                                         if destination == .list(list.id) { destination = .today }
                                     }
@@ -122,8 +128,11 @@ struct PlannerView: View {
             }.listStyle(.sidebar)
             Divider()
             HStack {
-                Button { listDraft = ListDraft() } label: { Label("New List", systemImage: "plus") }
-                    .buttonStyle(.borderless).controlSize(.small)
+                Menu {
+                    Button("New List") { listDraft = ListDraft() }
+                    Button("New Project") { listDraft = ListDraft(isProject: true) }
+                } label: { Label("New", systemImage: "plus") }
+                    .menuStyle(.borderlessButton).controlSize(.small)
                 Spacer()
             }.padding(10)
         }
@@ -156,8 +165,51 @@ struct PlannerView: View {
         switch destination {
         case .history: history
         case .backlog: taskCollection(model.backlog, planned: false)
-        case .list(let id): taskCollection(model.tasks(in: id), planned: false)
+        case .list(let id):
+            if model.replica.isProject(id) { projectCollection(id) }
+            else { taskCollection(model.tasks(in: id), planned: false) }
         case .today, nil: taskCollection(model.plan, planned: true)
+        }
+    }
+
+    private func projectCollection(_ id: UUID) -> some View {
+        let items = model.projectTasks(id)
+        let completed = items.filter { model.replica.completions[$0.id] != nil }.count
+        let ready = items.filter { model.replica.canComplete($0.id) }.count
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Project progress").font(.headline)
+                Text("\(completed) of \(items.count) complete · \(ready) ready · \(items.count - completed - ready) blocked")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if !items.isEmpty { ProgressView(value: Double(completed), total: Double(items.count)) }
+            }.padding(16)
+            List(selection: $selectedTask) {
+                ForEach(items) { task in
+                    let done = model.replica.completions[task.id] != nil
+                    let links = model.replica.relationships(for: task.id)
+                    HStack(spacing: 8) {
+                        Button { _ = model.completeTask(task.id) } label: {
+                            Image(systemName: done ? "checkmark.square.fill" : links.milestone ? "diamond" : "square")
+                        }.buttonStyle(.borderless).disabled(done || !model.replica.canComplete(task.id))
+                            .accessibilityLabel("Complete \(task.title)")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(task.title).strikethrough(done)
+                            Text(done ? "Complete" : model.replica.blockedReason(for: task.id) ?? (links.milestone ? "Milestone · Ready" : "Ready"))
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer()
+                        if task.planPosition != nil && !done { Text("Today").font(.caption).foregroundStyle(.secondary) }
+                        if !links.milestone { Text("\(task.estimateMinutes)m").foregroundStyle(.secondary).monospacedDigit() }
+                        if !done { Menu { rowActions(task) } label: { Image(systemName: "ellipsis") }
+                                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22) }
+                    }.padding(.leading, model.replica.parent(of: task.id) == nil ? 0 : 18)
+                        .tag(task.id)
+                        .onTapGesture(count: 2) { if !done { draft = model.editingDraft(task) } }
+                }
+            }.listStyle(.inset)
+            Divider()
+            HStack { SettingsLink { Text(status).font(.caption).foregroundStyle(.secondary) }.buttonStyle(.plain); Spacer() }
+                .padding(12)
         }
     }
 
@@ -181,7 +233,7 @@ struct PlannerView: View {
                         .font(.headline)
                     if planned {
                         let done = model.history.filter { Calendar.current.isDateInToday($0.date) }.count
-                        let minutes = model.plan.reduce(0) { $0 + $1.estimateMinutes }
+                        let minutes = model.plan.filter { !model.replica.relationships(for: $0.id).milestone }.reduce(0) { $0 + $1.estimateMinutes }
                         Text("\(done) complete · \(tasks.count) open · \(durationText(Double(minutes * 60))) planned")
                             .font(.subheadline).foregroundStyle(.secondary)
                             .contentTransition(reduceMotion ? .opacity : .numericText())
@@ -278,15 +330,22 @@ struct PlannerView: View {
                     .foregroundStyle(finishing ? Color.accentColor : Color.secondary)
                     .symbolEffect(.bounce, options: .nonRepeating, value: finishing && !reduceMotion)
             }.buttonStyle(CompletionButtonStyle(reduceMotion: reduceMotion))
-                .disabled(finishing).accessibilityLabel(finishing ? "Completed \(task.title)" : "Complete \(task.title)")
-            Text(task.title).strikethrough(finishing).foregroundStyle(finishing ? Color.secondary : Color.primary)
-                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                .disabled(finishing || !model.replica.canComplete(task.id)).accessibilityLabel(finishing ? "Completed \(task.title)" : "Complete \(task.title)")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(task.title).strikethrough(finishing).foregroundStyle(finishing ? Color.secondary : Color.primary)
+                    .lineLimit(1)
+                if let reason = model.replica.blockedReason(for: task.id) {
+                    Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                } else if model.replica.relationships(for: task.id).milestone {
+                    Text("Milestone").font(.caption).foregroundStyle(.secondary)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
             if !compact {
                 Text(model.listName(task.listID)).lineLimit(1).frame(width: 78, alignment: .leading).foregroundStyle(.secondary)
                 Text(task.schedule.map { Calendar.current.isDateInToday($0) ? $0.formatted(.dateTime.hour().minute()) : $0.formatted(.dateTime.month(.abbreviated).day()) } ?? "—")
                     .frame(width: 87, alignment: .leading).lineLimit(1).foregroundStyle(.secondary)
             }
-            Text("\(task.estimateMinutes)m").monospacedDigit().frame(width: 62, alignment: .leading).foregroundStyle(.secondary)
+            Text(model.replica.relationships(for: task.id).milestone ? "—" : "\(task.estimateMinutes)m").monospacedDigit().frame(width: 62, alignment: .leading).foregroundStyle(.secondary)
             Menu { rowActions(task) } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22)
                 .accessibilityLabel("Actions for \(task.title)")
@@ -296,19 +355,19 @@ struct PlannerView: View {
         .listRowBackground(finishing ? Color.accentColor.opacity(0.1) : nil)
         .disabled(finishing)
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) { draft = TaskDraft(task: task) }
+        .onTapGesture(count: 2) { draft = model.editingDraft(task) }
         .contextMenu { rowActions(task) }
         .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder private func rowActions(_ task: PlanTask) -> some View {
         if task.planPosition != nil {
-            Button("Start Timer") { model.start(task.id); selectedTask = task.id; showInspector = true }
-            Button("Pomodoro…") { configurePomodoro(task) }
+            Button("Start Timer") { model.start(task.id); selectedTask = task.id; showInspector = true }.disabled(!model.replica.canFocus(task.id))
+            Button("Pomodoro…") { configurePomodoro(task) }.disabled(!model.replica.canFocus(task.id))
             Button("Move Up") { model.reorder(task.id, by: -1) }.disabled(model.plan.first?.id == task.id)
             Button("Move Down") { model.reorder(task.id, by: 1) }.disabled(model.plan.last?.id == task.id)
         }
-        Button("Edit Task") { draft = TaskDraft(task: task) }
+        Button("Edit Task") { draft = model.editingDraft(task) }
         Button(task.planPosition == nil ? "Add to Today" : "Move to Backlog") {
             model.setPlanned(task.id, task.planPosition == nil)
         }

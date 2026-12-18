@@ -903,3 +903,365 @@ extension DaystrideTests {
         XCTAssertEqual(try Data(contentsOf: store.file), invalid)
     }
 }
+
+extension DaystrideTests {
+    private func createProject(_ model: DaystrideModel) throws -> UUID {
+        XCTAssertTrue(model.saveList(name: "Website launch", isProject: true))
+        return try XCTUnwrap(model.lists.first { model.replica.isProject($0.id) }?.id)
+    }
+
+    func testProjectDependencyAndMilestoneWorkflow() async throws {
+        let store = SnapshotStore(directory: try temporaryDirectory())
+        let model = DaystrideModel(store: store)
+        let project = try createProject(model)
+        let copy = createTask(model, title: "Write copy", list: project)
+        let outline = createTask(model, title: "Outline", list: project)
+        let review = createTask(model, title: "Review", list: project)
+        let launch = createTask(model, title: "Launch", list: project)
+        var draft = model.editingDraft(try XCTUnwrap(model.replica.tasks[outline]))
+        draft.relationships = TaskRelationships(parentID: copy)
+        XCTAssertTrue(model.saveTask(draft))
+        draft = model.editingDraft(try XCTUnwrap(model.replica.tasks[review]))
+        draft.relationships = TaskRelationships(prerequisites: [copy])
+        XCTAssertTrue(model.saveTask(draft))
+        draft = model.editingDraft(try XCTUnwrap(model.replica.tasks[launch]))
+        draft.relationships = TaskRelationships(prerequisites: [review], milestone: true)
+        XCTAssertTrue(model.saveTask(draft))
+        XCTAssertFalse(model.completeTask(copy))
+        model.start(review)
+        XCTAssertNil(model.session)
+        XCTAssertFalse(model.startPomodoro(taskID: review, settings: PomodoroSettings()))
+        model.start(outline)
+        XCTAssertEqual(model.session?.taskID, outline)
+        XCTAssertTrue(model.completeTask(outline))
+        XCTAssertTrue(model.completeTask(copy))
+        model.start(review)
+        XCTAssertEqual(model.session?.taskID, review)
+        XCTAssertTrue(model.completeTask(review))
+        model.start(launch)
+        XCTAssertNil(model.session)
+        XCTAssertFalse(model.startPomodoro(taskID: launch, settings: PomodoroSettings()))
+        XCTAssertTrue(model.completeTask(launch))
+        XCTAssertEqual(model.replica.seconds(for: launch), 0)
+        let recovered = DaystrideModel(store: store)
+        XCTAssertTrue(recovered.replica.isProject(project))
+        XCTAssertEqual(recovered.history.count, 4)
+        XCTAssertEqual(recovered.projectTasks(project).count, 4)
+    }
+
+    func testProjectCyclesAndRemoteBanking() async throws {
+        var now = Date(timeIntervalSince1970: 1000)
+        let model = DaystrideModel(store: SnapshotStore(directory: try temporaryDirectory()), now: { now })
+        let project = try createProject(model)
+        let first = createTask(model, title: "Copy", list: project)
+        let second = createTask(model, title: "Review", list: project)
+        var draft = model.editingDraft(try XCTUnwrap(model.replica.tasks[first]))
+        draft.relationships = TaskRelationships(prerequisites: [first])
+        XCTAssertFalse(model.saveTask(draft))
+        draft.relationships = TaskRelationships(prerequisites: [second])
+        XCTAssertTrue(model.saveTask(draft))
+        var other = model.editingDraft(try XCTUnwrap(model.replica.tasks[second]))
+        other.relationships = TaskRelationships(prerequisites: [first])
+        XCTAssertFalse(model.saveTask(other))
+        model.start(second)
+        now.addTimeInterval(35)
+        var remote = model.replica
+        remote.deviceID = UUID()
+        let revision = remote.nextRevision()
+        remote.planningRecords?[second] = TaskPlanningRecord(projectID: project, relationships: other.relationships!, revision: revision)
+        XCTAssertTrue(try model.merge([remote]))
+        XCTAssertNil(model.session)
+        XCTAssertEqual(model.replica.seconds(for: second), 35)
+        XCTAssertTrue(model.replica.containsDependencyCycle(from: first))
+        XCTAssertTrue(model.replica.containsDependencyCycle(from: second))
+        XCTAssertFalse(model.completeTask(second))
+        XCTAssertTrue(try model.merge([remote]))
+        XCTAssertEqual(model.replica.seconds(for: second), 35)
+        other = model.editingDraft(try XCTUnwrap(model.replica.tasks[second]))
+        other.relationships = TaskRelationships()
+        XCTAssertTrue(model.saveTask(other))
+        XCTAssertTrue(model.replica.canFocus(second))
+        model.deleteTask(second)
+        XCTAssertTrue(model.replica.canFocus(first))
+    }
+
+    func testIndependentPlanningRecordSurvivesLegacyRenameAndExplicitClear() async throws {
+        let model = DaystrideModel(store: SnapshotStore(directory: try temporaryDirectory()))
+        let project = try createProject(model)
+        let parent = createTask(model, title: "Write", list: project)
+        let child = createTask(model, title: "Edit", list: project)
+        let prerequisite = createTask(model, title: "Outline", list: project)
+        var draft = model.editingDraft(try XCTUnwrap(model.replica.tasks[child]))
+        draft.relationships = TaskRelationships(parentID: parent, prerequisites: [prerequisite], milestone: true)
+        XCTAssertTrue(model.saveTask(draft))
+        let planned = model.replica
+        var legacy = planned
+        legacy.deviceID = UUID()
+        legacy.planningRecords = nil
+        legacy.projectRecords = nil
+        let renameRevision = legacy.nextRevision()
+        legacy.tasks[child]?.title = "Edit revised"
+        legacy.tasks[child]?.revision = renameRevision
+        var a = planned
+        a.merge(legacy)
+        var b = legacy
+        b.merge(planned)
+        XCTAssertEqual(a.tasks, b.tasks)
+        XCTAssertEqual(a.planningRecords, b.planningRecords)
+        XCTAssertEqual(a.projectRecords, b.projectRecords)
+        XCTAssertEqual(a.tasks[child]?.title, "Edit revised")
+        XCTAssertEqual(a.relationships(for: child), draft.relationships)
+        XCTAssertFalse(a.canFocus(child))
+        XCTAssertTrue(try model.merge([legacy]))
+        draft = model.editingDraft(try XCTUnwrap(model.replica.tasks[child]))
+        draft.relationships = TaskRelationships()
+        XCTAssertTrue(model.saveTask(draft))
+        XCTAssertTrue(try model.merge([planned]))
+        XCTAssertEqual(model.replica.relationships(for: child), TaskRelationships())
+        XCTAssertTrue(model.replica.canFocus(child))
+        XCTAssertEqual(model.replica.tasks[child]?.title, "Edit revised")
+    }
+}
+
+extension DaystrideTests {
+    func testProjectTitleOnlyDraftPreservesRemoteLinksAndSkipIgnoresBlockedTask() async throws {
+        let model = DaystrideModel(store: SnapshotStore(directory: try temporaryDirectory()))
+        let project = try createProject(model)
+        let active = createTask(model, title: "First", list: project)
+        let blocked = createTask(model, title: "Review", list: project)
+        let ready = createTask(model, title: "Publish", list: project)
+        var stale = model.editingDraft(try XCTUnwrap(model.replica.tasks[blocked]))
+        var remote = model.replica
+        remote.deviceID = UUID()
+        remote.planningRecords = [:]
+        let revision = remote.nextRevision()
+        remote.planningRecords?[blocked] = TaskPlanningRecord(
+            projectID: project, relationships: TaskRelationships(prerequisites: [active]), revision: revision
+        )
+        XCTAssertTrue(try model.merge([remote]))
+        stale.title = "Review revised"
+        XCTAssertTrue(model.saveTask(stale))
+        XCTAssertEqual(model.replica.relationships(for: blocked).prerequisites, [active])
+        XCTAssertEqual(model.replica.tasks[blocked]?.title, "Review revised")
+        model.start(active)
+        model.skip(try XCTUnwrap(model.session?.id))
+        XCTAssertEqual(model.session?.taskID, ready)
+        XCTAssertTrue(model.completeTask(active))
+        // The dependency becoming ready preserves its original Today membership.
+        XCTAssertTrue(model.replica.canFocus(blocked))
+    }
+}
+
+extension DaystrideTests {
+    func testProjectStaleRelationshipChangesMergeWithRemoteChanges() async throws {
+        let model = DaystrideModel(store: SnapshotStore(directory: try temporaryDirectory()))
+        let project = try createProject(model)
+        let first = createTask(model, title: "First", list: project)
+        let second = createTask(model, title: "Second", list: project)
+        let target = createTask(model, title: "Target", list: project)
+        var stale = model.editingDraft(try XCTUnwrap(model.replica.tasks[target]))
+        stale.relationships?.milestone = true
+        var remote = model.replica
+        remote.deviceID = UUID()
+        remote.planningRecords = [:]
+        let revision = remote.nextRevision()
+        remote.planningRecords?[target] = TaskPlanningRecord(
+            projectID: project, relationships: TaskRelationships(prerequisites: [first]), revision: revision
+        )
+        XCTAssertTrue(try model.merge([remote]))
+        stale.relationships?.prerequisites.insert(second)
+        stale.estimate = "not a time estimate"
+        XCTAssertTrue(model.saveTask(stale))
+        XCTAssertEqual(model.replica.relationships(for: target).prerequisites, [first, second])
+        XCTAssertTrue(model.replica.relationships(for: target).milestone)
+        XCTAssertEqual(model.replica.tasks[target]?.estimateMinutes, 1)
+    }
+
+    func testProjectMovedAndDeletedReferencesCanBeRepaired() async throws {
+        let model = DaystrideModel(store: SnapshotStore(directory: try temporaryDirectory()))
+        let project = try createProject(model)
+        let parent = createTask(model, title: "Parent", list: project)
+        let required = createTask(model, title: "Required", list: project)
+        let child = createTask(model, title: "Child", list: project)
+        var draft = model.editingDraft(try XCTUnwrap(model.replica.tasks[child]))
+        draft.relationships = TaskRelationships(parentID: parent, prerequisites: [required])
+        XCTAssertTrue(model.saveTask(draft))
+        var move = model.editingDraft(try XCTUnwrap(model.replica.tasks[parent]))
+        move.listID = TaskList.inboxID
+        XCTAssertTrue(model.saveTask(move))
+        model.deleteTask(required)
+        XCTAssertNil(model.replica.parent(of: child))
+        XCTAssertTrue(model.replica.canFocus(child))
+        draft = model.editingDraft(try XCTUnwrap(model.replica.tasks[child]))
+        draft.relationships = TaskRelationships()
+        XCTAssertTrue(model.saveTask(draft))
+        XCTAssertEqual(model.replica.relationships(for: child), TaskRelationships())
+        // A remote move while a title editor is open is also retained.
+        var stale = model.editingDraft(try XCTUnwrap(model.replica.tasks[child]))
+        var remote = model.replica
+        let revision = remote.nextRevision()
+        remote.tasks[child]?.listID = TaskList.inboxID
+        remote.tasks[child]?.revision = revision
+        XCTAssertTrue(try model.merge([remote]))
+        stale.title = "Child revised"
+        XCTAssertTrue(model.saveTask(stale))
+        XCTAssertEqual(model.replica.tasks[child]?.listID, TaskList.inboxID)
+        XCTAssertEqual(model.replica.tasks[child]?.title, "Child revised")
+    }
+}
+
+extension DaystrideTests {
+    private func testDriveExchange(root: URL) -> ReplicaExchange {
+        ReplicaExchange(validateFolder: { url in
+            guard FileManager.default.fileExists(atPath: url.path) else { throw DaystrideError.invalidFolder }
+        }, driveRoot: { root })
+    }
+
+    func testAutomaticSyncSetupCreatesReusesAndRestoresFolder() async throws {
+        let root = try temporaryDirectory()
+        let child = root.appendingPathComponent("Daystride", isDirectory: true)
+        let exchange = testDriveExchange(root: root)
+        let store = SnapshotStore(directory: try temporaryDirectory())
+        let model = DaystrideModel(store: store, exchange: exchange)
+        let task = createTask(model, title: "Local task")
+        model.retry()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: child.path))
+        model.setupSync()
+        model.setupSync()
+        try await awaitCurrent(model)
+        XCTAssertEqual(model.folderName, "Daystride")
+        XCTAssertNotNil(model.snapshot.folderBookmark)
+        let replicaFile = child.appendingPathComponent(exchange.filename(for: model.replica.deviceID))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: replicaFile.path))
+        let sentinel = child.appendingPathComponent("keep.txt")
+        try Data("keep".utf8).write(to: sentinel)
+        model.disconnect()
+        model.setupSync()
+        try await awaitCurrent(model)
+        XCTAssertEqual(try Data(contentsOf: sentinel), Data("keep".utf8))
+        XCTAssertNotNil(model.replica.tasks[task])
+        let savedConnection = model.snapshot
+        model.disconnect()
+        // Simulate a process restart without leaving two live models sharing one local store.
+        try store.save(savedConnection)
+        let restored = DaystrideModel(store: store, exchange: exchange)
+        restored.restoreConnection()
+        try await awaitCurrent(restored)
+        XCTAssertEqual(restored.folderName, "Daystride")
+        XCTAssertNotNil(restored.replica.tasks[task])
+        let second = DaystrideModel(store: SnapshotStore(directory: try temporaryDirectory()), exchange: exchange)
+        second.setupSync()
+        try await awaitCurrent(second)
+        XCTAssertNotNil(second.replica.tasks[task])
+        second.disconnect()
+        try await awaitCurrent(restored)
+        restored.disconnect()
+    }
+
+    func testAutomaticSyncSetupRefusesMissingRootFilesAndSymlinks() async throws {
+        let base = try temporaryDirectory()
+        let root = base.appendingPathComponent("MissingDrive", isDirectory: true)
+        let exchange = testDriveExchange(root: root)
+        let child = root.appendingPathComponent("Daystride", isDirectory: true)
+        XCTAssertThrowsError(try exchange.prepareDefaultFolder())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        try Data("keep".utf8).write(to: child)
+        XCTAssertThrowsError(try exchange.prepareDefaultFolder())
+        XCTAssertEqual(try Data(contentsOf: child), Data("keep".utf8))
+        try FileManager.default.removeItem(at: child)
+        let outside = try temporaryDirectory()
+        try FileManager.default.createSymbolicLink(at: child, withDestinationURL: outside)
+        XCTAssertThrowsError(try exchange.prepareDefaultFolder())
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: outside.path).isEmpty)
+        let aliasRoot = base.appendingPathComponent("AliasedDrive")
+        try FileManager.default.createSymbolicLink(at: aliasRoot, withDestinationURL: outside)
+        XCTAssertThrowsError(try testDriveExchange(root: aliasRoot).prepareDefaultFolder())
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: outside.path).isEmpty)
+    }
+
+    func testAutomaticSetupRetryAndExistingConnectionPreservation() async throws {
+        let base = try temporaryDirectory()
+        let root = base.appendingPathComponent("Drive", isDirectory: true)
+        let exchange = testDriveExchange(root: root)
+        let model = DaystrideModel(store: SnapshotStore(directory: try temporaryDirectory()), exchange: exchange)
+        let task = createTask(model, title: "Never lost")
+        model.setupSync()
+        try await awaitFailure(model)
+        XCTAssertFalse(model.connected)
+        XCTAssertNotNil(model.replica.tasks[task])
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        model.retry()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Daystride").path))
+        model.retrySync()
+        try await awaitCurrent(model)
+        model.disconnect()
+        let legacy = try temporaryDirectory()
+        model.connect(to: legacy)
+        try await awaitCurrent(model)
+        let existing = model.snapshot.folderBookmark
+        model.setupSync()
+        XCTAssertEqual(model.snapshot.folderBookmark, existing)
+        XCTAssertEqual(model.folderName, legacy.lastPathComponent)
+        model.disconnect()
+    }
+
+    func testCancelledAutomaticSetupCannotConnectOrCreateAfterCancellation() async throws {
+        let root = try temporaryDirectory()
+        let entered = expectation(description: "Detached validation worker entered")
+        let release = DispatchSemaphore(value: 0)
+        let exchange = ReplicaExchange(validateFolder: { _ in
+            entered.fulfill()
+            guard release.wait(timeout: .now() + 5) == .success else { throw DaystrideError.invalidFolder }
+        }, driveRoot: { root })
+        let model = DaystrideModel(store: SnapshotStore(directory: try temporaryDirectory()), exchange: exchange)
+        model.setupSync()
+        await fulfillment(of: [entered], timeout: 1)
+        XCTAssertTrue(model.isSettingUpSync)
+        model.cancelSyncSetup()
+        release.signal()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(model.isSettingUpSync)
+        XCTAssertFalse(model.connected)
+        XCTAssertEqual(model.syncStatus, .disconnected)
+        XCTAssertNil(model.snapshot.folderBookmark)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Daystride").path))
+    }
+
+    func testAutomaticSetupValidationDenialCreatesNothing() async throws {
+        let root = try temporaryDirectory()
+        let exchange = ReplicaExchange(validateFolder: { _ in throw DaystrideError.invalidFolder },
+                                       driveRoot: { root })
+        let model = DaystrideModel(store: SnapshotStore(directory: try temporaryDirectory()), exchange: exchange)
+        model.setupSync()
+        try await awaitFailure(model)
+        XCTAssertFalse(model.connected)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
+}
+
+extension DaystrideTests {
+    func testMovingMilestoneToAnotherProjectPreservesExplicitType() async throws {
+        let model = DaystrideModel(store: SnapshotStore(directory: try temporaryDirectory()))
+        let firstProject = try createProject(model)
+        XCTAssertTrue(model.saveList(name: "Second project", isProject: true))
+        let secondProject = try XCTUnwrap(model.lists.first { $0.name == "Second project" }?.id)
+        let milestone = createTask(model, title: "Launch", list: firstProject)
+        var draft = model.editingDraft(try XCTUnwrap(model.replica.tasks[milestone]))
+        draft.relationships = TaskRelationships(milestone: true)
+        XCTAssertTrue(model.saveTask(draft))
+        XCTAssertFalse(model.replica.canFocus(milestone))
+
+        draft = model.editingDraft(try XCTUnwrap(model.replica.tasks[milestone]))
+        draft.listID = secondProject
+        draft.relationships = TaskRelationships() // The editor clears project-specific fields on list change.
+        draft.relationships?.milestone = true
+        XCTAssertEqual(draft.originalRelationships, draft.relationships)
+        XCTAssertTrue(model.saveTask(draft))
+        XCTAssertEqual(model.replica.tasks[milestone]?.listID, secondProject)
+        XCTAssertTrue(model.replica.relationships(for: milestone).milestone)
+        XCTAssertFalse(model.replica.canFocus(milestone))
+        model.start(milestone)
+        XCTAssertNil(model.session)
+    }
+}

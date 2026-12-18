@@ -5,6 +5,7 @@ struct TaskEditor: View {
     @State var draft: TaskDraft
     @Environment(\.dismiss) private var dismiss
     @FocusState private var titleFocused: Bool
+    @State private var saveError: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,9 +19,44 @@ struct TaskEditor: View {
                 Picker("List", selection: $draft.listID) {
                     ForEach(model.lists) { list in Text(list.name).tag(list.id) }
                 }
-                HStack {
-                    TextField("Estimate", text: $draft.estimate)
-                    Text("min").foregroundStyle(.secondary)
+                if model.replica.isProject(draft.listID) {
+                    Picker("Type", selection: relationshipBinding(\.milestone)) {
+                        Text("Task").tag(false)
+                        Text("Milestone").tag(true)
+                    }
+                    Picker("Parent", selection: relationshipBinding(\.parentID)) {
+                        Text("None").tag(UUID?.none)
+                        if let id = draft.relationships?.parentID, !projectCandidates.contains(where: { $0.id == id }) {
+                            Text("Unavailable parent").tag(UUID?.some(id))
+                        }
+                        ForEach(projectCandidates) { task in Text(task.title).tag(UUID?.some(task.id)) }
+                    }
+                    Menu {
+                        ForEach(projectCandidates) { task in
+                            Toggle(task.title, isOn: Binding(
+                                get: { draft.relationships?.prerequisites.contains(task.id) == true },
+                                set: { selected in
+                                    var links = draft.relationships ?? TaskRelationships()
+                                    if selected { links.prerequisites.insert(task.id) }
+                                    else { links.prerequisites.remove(task.id) }
+                                    draft.relationships = links
+                                }
+                            ))
+                        }
+                        ForEach(unavailablePrerequisites, id: \.self) { id in
+                            Button("Remove unavailable prerequisite", systemImage: "xmark.circle") {
+                                draft.relationships?.prerequisites.remove(id)
+                            }
+                        }
+                    } label: {
+                        LabeledContent("Requires", value: prerequisiteSummary)
+                    }
+                }
+                if draft.relationships?.milestone != true {
+                    HStack {
+                        TextField("Estimate", text: $draft.estimate)
+                        Text("min").foregroundStyle(.secondary)
+                    }
                 }
                 Toggle("Schedule", isOn: $draft.scheduled)
                 if draft.scheduled {
@@ -30,18 +66,52 @@ struct TaskEditor: View {
                 Toggle("Include in Today", isOn: $draft.inToday)
             }.formStyle(.grouped)
             Divider()
+            if let saveError {
+                Label(saveError, systemImage: "exclamationmark.circle")
+                    .font(.caption).foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.top, 8)
+                    .accessibilityLabel(saveError)
+            }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(draft.editing ? "Save" : "Add Task") {
                     if model.saveTask(draft) { dismiss() }
+                    else {
+                        saveError = model.errorMessage ?? "The task could not be saved."
+                        model.errorMessage = nil
+                    }
                 }.keyboardShortcut(.defaultAction)
                     .disabled(!draft.valid || model.storeBlocked || model.replica.lists[draft.listID]?.deleted != false)
             }.padding(12)
-        }.frame(width: 470, height: 360).onAppear {
+        }.frame(width: 470, height: model.replica.isProject(draft.listID) ? 490 : 360)
+        .onChange(of: draft.listID) { _, _ in draft.relationships = TaskRelationships() }
+        .onAppear {
             if model.replica.lists[draft.listID]?.deleted != false { draft.listID = TaskList.inboxID }
             titleFocused = true
         }
+    }
+    private var projectCandidates: [PlanTask] {
+        model.projectTasks(draft.listID).filter { $0.id != draft.id }
+    }
+
+    private var unavailablePrerequisites: [UUID] {
+        let selected = draft.relationships?.prerequisites ?? []
+        return Array(selected.subtracting(projectCandidates.map(\.id))).sorted { $0.uuidString < $1.uuidString }
+    }
+
+    private var prerequisiteSummary: String {
+        var names = projectCandidates.filter { draft.relationships?.prerequisites.contains($0.id) == true }.map(\.title)
+        if !unavailablePrerequisites.isEmpty { names.append("\(unavailablePrerequisites.count) unavailable") }
+        return names.isEmpty ? "None" : names.joined(separator: ", ")
+    }
+
+    private func relationshipBinding<Value>(_ keyPath: WritableKeyPath<TaskRelationships, Value>) -> Binding<Value> {
+        Binding(get: { (draft.relationships ?? TaskRelationships())[keyPath: keyPath] }, set: { value in
+            var links = draft.relationships ?? TaskRelationships()
+            links[keyPath: keyPath] = value
+            draft.relationships = links
+        })
     }
 }
 
@@ -49,11 +119,13 @@ struct ListDraft: Identifiable {
     var id = UUID()
     var name = ""
     var editing: Bool
+    var isProject: Bool
 
-    init(id: UUID? = nil, name: String = "") {
+    init(id: UUID? = nil, name: String = "", isProject: Bool = false) {
         self.id = id ?? UUID()
         self.name = name
         editing = id != nil
+        self.isProject = isProject
     }
 }
 
@@ -65,13 +137,14 @@ struct ListEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(draft.editing ? "Rename List" : "New List").font(.headline)
+            let kind = draft.isProject ? "Project" : "List"
+            Text(draft.editing ? "Rename \(kind)" : "New \(kind)").font(.headline)
             TextField("Name", text: $draft.name).focused($focused)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(draft.editing ? "Save" : "Create") {
-                    if model.saveList(id: draft.editing ? draft.id : nil, name: draft.name) { dismiss() }
+                    if model.saveList(id: draft.editing ? draft.id : nil, name: draft.name, isProject: draft.editing ? nil : draft.isProject) { dismiss() }
                 }.keyboardShortcut(.defaultAction)
                     .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.storeBlocked)
             }
@@ -205,6 +278,7 @@ struct PomodoroEditor: View {
 struct SyncSettings: View {
     @ObservedObject var model: DaystrideModel
     var onboarding: Bool
+    var daily: DailyWorkflow? = nil
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var dockIcons: DockIconSettings
 
@@ -246,6 +320,9 @@ struct SyncSettings: View {
                 } footer: {
                     Text("Choose the icon shown in the Dock.")
                 }
+                if let daily, !onboarding {
+                    DailyPreferences(daily: daily, scheduler: daily.scheduler)
+                }
                 Section {
                     LabeledContent("Status") {
                         HStack {
@@ -261,13 +338,15 @@ struct SyncSettings: View {
                         if model.connected {
                             Button("Disconnect") { model.disconnect() }.disabled(model.isExchangeInFlight)
                         }
-                        if model.syncStatus == .syncing {
+                        if model.isSettingUpSync {
+                            Button("Cancel") { model.cancelSyncSetup() }
+                        } else if model.syncStatus == .syncing {
                             Button("Syncing…") {}.disabled(true)
                         } else if !model.connected {
-                            Button("Connect…") { model.chooseFolder() }.buttonStyle(.borderedProminent).disabled(model.isExchangeInFlight)
+                            Button(isFailed ? "Retry" : "Set Up Sync") { model.retrySync() }
+                                .buttonStyle(.borderedProminent).disabled(model.isExchangeInFlight || model.storeBlocked)
                         } else {
-                            if isFailed { Button("Choose Folder…") { model.chooseFolder() }.disabled(model.isExchangeInFlight) }
-                            Button(model.syncStatus == .pending || isFailed ? "Retry" : "Refresh") { model.retry() }
+                            Button(model.syncStatus == .pending || isFailed ? "Retry" : "Refresh") { model.retrySync() }
                         }
                     }
                     Text(copy.detail).font(.caption).foregroundStyle(.secondary)
@@ -277,12 +356,18 @@ struct SyncSettings: View {
             }.formStyle(.grouped)
             if onboarding {
                 HStack {
-                    if !model.connected { Button("Continue offline") { model.finishOnboarding(); dismiss() } }
+                    if !model.connected {
+                        Button("Continue offline") {
+                            model.cancelSyncSetup()
+                            model.finishOnboarding()
+                            dismiss()
+                        }
+                    }
                     Spacer()
                     if model.connected { Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
                 }.padding(12)
             }
-        }
+        }.onDisappear { model.cancelSyncSetup() }
     }
 
     private var isFailed: Bool {
@@ -291,9 +376,12 @@ struct SyncSettings: View {
     }
 
     private var statusCopy: (status: String, detail: String) {
-        switch model.syncStatus {
+        if model.isSettingUpSync {
+            return ("Setting up…", "Creating the Daystride folder in iCloud Drive.")
+        }
+        return switch model.syncStatus {
         case .disconnected:
-            ("No folder connected", "Connect your shared iCloud Drive folder on each Mac. You can work offline.")
+            ("Sync not set up", "Daystride creates its own iCloud Drive folder. You can work offline.")
         case .pending:
             ("Changes waiting to sync", "Your changes are saved on this Mac and will retry.")
         case .syncing:
@@ -302,6 +390,47 @@ struct SyncSettings: View {
             ("Up to date", "Last local exchange \(date.formatted(date: .abbreviated, time: .shortened)).")
         case .failed(let message):
             ("Folder needs attention", message + " Local tasks are safe.")
+        }
+    }
+}
+
+
+private struct DailyPreferences: View {
+    @ObservedObject var daily: DailyWorkflow
+    @ObservedObject var scheduler: FocusAlertScheduler
+
+    var body: some View {
+        Section("Focus alerts") {
+            Toggle("Notify at the end of work and breaks", isOn: Binding(
+                get: { daily.alertsEnabled }, set: daily.setAlerts))
+            Toggle("Play notification sound", isOn: Binding(
+                get: { daily.soundEnabled }, set: daily.setSound))
+                .disabled(!daily.alertsEnabled)
+            if scheduler.permission == .denied {
+                Text("Allow Daystride notifications in System Settings.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Open Notification Settings") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.notifications") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            } else if scheduler.permission == .unavailable {
+                Text("Notifications are unavailable in this build.").font(.caption)
+            }
+            if let error = scheduler.lastError {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+        }
+        Section("Quick capture") {
+            Toggle("Enable global quick capture shortcut", isOn: Binding(
+                get: { daily.shortcutEnabled }, set: daily.setShortcut))
+            LabeledContent("Keyboard shortcut", value: "⌃⇧Space")
+            if daily.shortcutUnavailable {
+                Text("This shortcut is unavailable. Quick capture remains available from the menu bar.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Retry shortcut") { daily.setShortcut(true) }
+            }
+            Text("Works while Daystride is running.").font(.caption).foregroundStyle(.secondary)
         }
     }
 }

@@ -39,6 +39,23 @@ struct Completion: Codable, Identifiable, Equatable, Sendable {
     var revision: Revision
 }
 
+struct ProjectRecord: Codable, Equatable, Sendable {
+    var isProject: Bool
+    var revision: Revision
+}
+
+struct TaskRelationships: Codable, Equatable, Sendable {
+    var parentID: UUID? = nil
+    var prerequisites: Set<UUID> = []
+    var milestone = false
+}
+
+struct TaskPlanningRecord: Codable, Equatable, Sendable {
+    var projectID: UUID
+    var relationships: TaskRelationships
+    var revision: Revision
+}
+
 struct Replica: Codable, Equatable, Sendable {
     // Reserve headroom for a multi-record transaction so a malformed remote counter cannot overflow.
     static let maximumCounter = Int64.max / 2
@@ -49,6 +66,9 @@ struct Replica: Codable, Equatable, Sendable {
     var lists: [UUID: TaskList] = [:]
     var tasks: [UUID: PlanTask] = [:]
     var completions: [UUID: Completion] = [:]
+    // Independent revisions preserve planning metadata when older clients edit task titles.
+    var projectRecords: [UUID: ProjectRecord]?
+    var planningRecords: [UUID: TaskPlanningRecord]?
     // Cumulative seconds per task and device. Merge each device by maximum.
     var work: [UUID: [UUID: TimeInterval]] = [:]
 
@@ -89,6 +109,18 @@ struct Replica: Codable, Equatable, Sendable {
                 completions[id] = incoming
             }
         }
+        for (id, record) in other.projectRecords ?? [:] {
+            if projectRecords?[id].map({ $0.revision < record.revision }) ?? true {
+                if projectRecords == nil { projectRecords = [:] }
+                projectRecords?[id] = record
+            }
+        }
+        for (id, record) in other.planningRecords ?? [:] {
+            if planningRecords?[id].map({ $0.revision < record.revision }) ?? true {
+                if planningRecords == nil { planningRecords = [:] }
+                planningRecords?[id] = record
+            }
+        }
         for (id, components) in other.work {
             for (device, seconds) in components {
                 work[id, default: [:]][device] = max(work[id]?[device] ?? 0, seconds)
@@ -117,10 +149,81 @@ struct Replica: Codable, Equatable, Sendable {
         }
     }
 
+    func isProject(_ id: UUID) -> Bool {
+        lists[id]?.deleted == false && projectRecords?[id]?.isProject == true
+    }
+
+    func relationships(for id: UUID) -> TaskRelationships {
+        guard let task = tasks[id], !task.deleted, isProject(task.listID),
+              let record = planningRecords?[id], record.projectID == task.listID else {
+            return TaskRelationships()
+        }
+        return record.relationships
+    }
+
+    func liveReference(_ id: UUID, in project: UUID) -> Bool {
+        tasks[id]?.listID == project && tasks[id]?.deleted == false
+    }
+
+    func parent(of id: UUID) -> UUID? {
+        guard let task = tasks[id], let parent = relationships(for: id).parentID,
+              liveReference(parent, in: task.listID) else { return nil }
+        return parent
+    }
+
+    func unfinishedDependencies(for id: UUID) -> Set<UUID> {
+        guard let task = tasks[id], !task.deleted, isProject(task.listID) else { return [] }
+        var dependencies = relationships(for: id).prerequisites.filter {
+            liveReference($0, in: task.listID) && completions[$0] == nil
+        }
+        dependencies.formUnion(tasks.values.lazy.filter {
+            !$0.deleted && $0.listID == task.listID &&
+                completions[$0.id] == nil && parent(of: $0.id) == id
+        }.map(\.id))
+        return dependencies
+    }
+
+    func containsDependencyCycle(from id: UUID) -> Bool {
+        guard let task = tasks[id], isProject(task.listID) else { return false }
+        let project = task.listID
+        var dependencies: [UUID: Set<UUID>] = [:]
+        for node in tasks.values where node.listID == project && !node.deleted && completions[node.id] == nil {
+            dependencies[node.id, default: []].formUnion(relationships(for: node.id).prerequisites.filter {
+                liveReference($0, in: project) && completions[$0] == nil
+            })
+            if let parent = parent(of: node.id) { dependencies[parent, default: []].insert(node.id) }
+        }
+        var pending = Array(dependencies[id] ?? [])
+        var visited = Set(pending)
+        while let next = pending.popLast() {
+            if next == id { return true }
+            for dependency in dependencies[next] ?? [] where visited.insert(dependency).inserted {
+                pending.append(dependency)
+            }
+        }
+        return false
+    }
+
+    func blockedReason(for id: UUID) -> String? {
+        let dependencies = unfinishedDependencies(for: id)
+        guard !dependencies.isEmpty else { return nil }
+        if containsDependencyCycle(from: id) { return "Dependency cycle · edit relationships" }
+        let names = dependencies.compactMap { tasks[$0]?.title }.sorted()
+        return "Waiting for " + names.joined(separator: ", ")
+    }
+
+    func canComplete(_ id: UUID) -> Bool {
+        tasks[id]?.deleted == false && completions[id] == nil && unfinishedDependencies(for: id).isEmpty
+    }
+
+    func canFocus(_ id: UUID) -> Bool {
+        canComplete(id) && !relationships(for: id).milestone
+    }
+
     func nextEligible(after id: UUID, at date: Date) -> PlanTask? {
         let ordered = plan
         guard let index = ordered.firstIndex(where: { $0.id == id }) else { return nil }
-        return ordered.dropFirst(index + 1).first { $0.schedule.map { $0 <= date } ?? true }
+        return ordered.dropFirst(index + 1).first { canFocus($0.id) && ($0.schedule.map { $0 <= date } ?? true) }
     }
 
     func validate() throws {
@@ -133,6 +236,8 @@ struct Replica: Codable, Equatable, Sendable {
                   $0.value.planPosition.map { $0 >= 0 && $0 < Int.max - 1 } != false }),
               completions.allSatisfy({ $0.key == $0.value.id && tasks[$0.key] != nil && valid($0.value.revision) &&
                   validName($0.value.title) && $0.value.date.timeIntervalSinceReferenceDate.isFinite }),
+              (projectRecords ?? [:]).allSatisfy({ lists[$0.key] != nil && valid($0.value.revision) }),
+              (planningRecords ?? [:]).allSatisfy({ tasks[$0.key] != nil && lists[$0.value.projectID] != nil && valid($0.value.revision) }),
               work.allSatisfy({ tasks[$0.key] != nil && $0.value.values.allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 1_000_000_000 } })
         else { throw DaystrideError.invalidData }
     }
@@ -205,7 +310,7 @@ struct Snapshot: Codable, Equatable, Sendable {
     // Older releases could save a running simple timer after a remote move to Backlog.
     // Validate every other invariant before changing that one previously supported state.
     mutating func migrateLegacySession(at date: Date) throws -> Bool {
-        let needsMigration = legacyUnplannedSession
+        let needsMigration = legacyUnplannedSession || session?.taskID.map { !replica.canFocus($0) } == true
         try validate(allowLegacyUnplannedSession: needsMigration)
         guard needsMigration else { return false }
         let previousReplica = replica
@@ -226,6 +331,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         if let session {
             let planned = session.taskID.map({ id in replica.plan.contains(where: { $0.id == id }) }) ?? (session.pomodoro != nil)
             guard planned || (allowLegacyUnplannedSession && legacyUnplannedSession),
+                  allowLegacyUnplannedSession || session.taskID.map({ replica.canFocus($0) }) != false,
                   !(session.runningSince != nil && session.breakUntil != nil),
                   session.runningSince.map({ $0.timeIntervalSinceReferenceDate.isFinite }) != false,
                   session.breakUntil.map({ $0.timeIntervalSinceReferenceDate.isFinite }) != false else { throw DaystrideError.invalidData }
@@ -262,8 +368,8 @@ enum DaystrideError: LocalizedError {
         switch self {
         case .invalidData: "The saved data is invalid or uses an unsupported version."
         case .unreadableStore: "Your saved data could not be opened. The original file has been preserved. Check storage and relaunch Daystride."
-        case .invalidFolder: "Choose a folder in iCloud Drive. Your tasks remain available on this Mac."
-        case .staleBookmark: "Daystride can no longer access the selected folder. Choose your iCloud Drive folder again."
+        case .invalidFolder: "iCloud Drive or its Daystride folder is unavailable. Enable iCloud Drive in System Settings, check the Daystride folder, and retry."
+        case .staleBookmark: "Daystride can no longer access its existing iCloud Drive folder. Check iCloud Drive and retry, or disconnect to set up sync again."
         case .downloadPending: "An iCloud file is still downloading. Retry when the folder is available."
         case .invalidRecord: "Enter a name and an estimate between 1 and 1,440 minutes."
         }

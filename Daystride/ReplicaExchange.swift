@@ -2,14 +2,52 @@ import Foundation
 
 struct ReplicaExchange: Sendable {
     let validateFolder: @Sendable (URL) throws -> Void
+    private let driveRoot: @Sendable () -> URL
 
-    init(validateFolder: @escaping @Sendable (URL) throws -> Void = { try Self.requireICloud($0) }) {
+    init(validateFolder: @escaping @Sendable (URL) throws -> Void = { try Self.requireICloud($0) },
+         driveRoot: @escaping @Sendable () -> URL = {
+             FileManager.default.homeDirectoryForCurrentUser
+                 .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
+         }) {
         self.validateFolder = validateFolder
+        self.driveRoot = driveRoot
+    }
+
+    /// Resolve only the existing iCloud Drive root and its Daystride child.
+    /// Called after explicit consent, on a background worker.
+    func prepareDefaultFolder() throws -> URL {
+        let root = driveRoot()
+        try Self.requireDirectory(root)
+        try validateFolder(root)
+        try Task.checkCancellation()
+        let folder = root.appendingPathComponent("Daystride", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            // Another device or process may already have created the folder.
+            // Accept only a real directory; a file or symbolic link is never reused.
+            try Self.requireDirectory(folder)
+        }
+        try Self.requireDirectory(root)
+        try validateFolder(root)
+        try Self.requireDirectory(folder)
+        try validateFolder(folder)
+        try Task.checkCancellation()
+        return folder
+    }
+
+    private static func requireDirectory(_ folder: URL) throws {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: folder.path)
+        guard attributes?[.type] as? FileAttributeType == .typeDirectory else {
+            throw DaystrideError.invalidFolder
+        }
     }
 
     static func requireICloud(_ folder: URL) throws {
-        let resource = try folder.resourceValues(forKeys: [.isUbiquitousItemKey, .isDirectoryKey])
-        guard resource.isUbiquitousItem == true, resource.isDirectory == true else {
+        try requireDirectory(folder)
+        let fresh = URL(fileURLWithPath: folder.path, isDirectory: true)
+        let resource = try fresh.resourceValues(forKeys: [.isUbiquitousItemKey, .isDirectoryKey, .isSymbolicLinkKey])
+        guard resource.isUbiquitousItem == true, resource.isDirectory == true, resource.isSymbolicLink == false else {
             throw DaystrideError.invalidFolder
         }
     }

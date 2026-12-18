@@ -20,11 +20,15 @@ struct TaskDraft: Identifiable {
     var schedule: Date
     var inToday: Bool
     var editing: Bool
+    var relationships: TaskRelationships? = nil
+    var originalRelationships: TaskRelationships? = nil
+    let originalListID: UUID?
 
     init(task: PlanTask? = nil, listID: UUID = TaskList.inboxID, inToday: Bool = false) {
         id = task?.id ?? UUID()
         title = task?.title ?? ""
         self.listID = task?.listID ?? listID
+        originalListID = task?.listID
         estimate = task.map { String($0.estimateMinutes) } ?? "25"
         notes = task?.notes ?? ""
         scheduled = task?.schedule != nil
@@ -35,7 +39,12 @@ struct TaskDraft: Identifiable {
 
     var valid: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            Int(estimate).map { (1...1440).contains($0) } == true
+            (relationships?.milestone == true || validEstimate != nil)
+    }
+
+    var validEstimate: Int? {
+        guard let minutes = Int(estimate), (1...1440).contains(minutes) else { return nil }
+        return minutes
     }
 }
 
@@ -56,6 +65,9 @@ final class DaystrideModel: ObservableObject {
     private var folderAccess = false
     private var presenter: FolderObserver?
     @Published private(set) var isExchangeInFlight = false
+    @Published private(set) var isSettingUpSync = false
+    private var setupWorker: Task<URL, Error>?
+    private var setupGeneration = UUID()
     private var syncRequested = false
     private var connectionGeneration = UUID()
     private var refreshTask: Task<Void, Never>?
@@ -119,7 +131,14 @@ final class DaystrideModel: ObservableObject {
     }
 
     @discardableResult
-    private func commit(_ candidate: Snapshot, requestSync: Bool = true) -> Bool {
+    private func commit(_ proposed: Snapshot, requestSync: Bool = true) -> Bool {
+        var candidate = proposed
+        if let id = candidate.session?.taskID, !candidate.replica.canFocus(id) {
+            let previousReplica = candidate.replica
+            candidate.bank(at: now())
+            candidate.session = nil
+            if candidate.replica != previousReplica { candidate.markChanged() }
+        }
         guard !storeBlocked else {
             errorMessage = DaystrideError.unreadableStore.localizedDescription
             return false
@@ -140,10 +159,17 @@ final class DaystrideModel: ObservableObject {
 
     @discardableResult
     func saveTask(_ draft: TaskDraft) -> Bool {
-        guard draft.valid, let estimate = Int(draft.estimate) else { return false }
+        guard draft.valid else {
+            errorMessage = "Enter a task title and a valid estimate."
+            return false
+        }
         var next = snapshot
-        if next.replica.completions[draft.id] != nil || next.replica.tasks[draft.id]?.deleted == true { return false }
+        if next.replica.completions[draft.id] != nil || next.replica.tasks[draft.id]?.deleted == true {
+            errorMessage = "This task was completed or removed. Your draft could not be saved."
+            return false
+        }
         let old = next.replica.tasks[draft.id]
+        let estimate = draft.validEstimate ?? old?.estimateMinutes ?? 25
         var position: Int?
         if draft.inToday {
             if let previous = old?.planPosition {
@@ -161,9 +187,41 @@ final class DaystrideModel: ObservableObject {
             }
         }
         let revision = next.replica.nextRevision()
+        let requestedList = draft.originalListID == draft.listID ? old?.listID ?? draft.listID : draft.listID
+        let listID = next.replica.lists[requestedList]?.deleted == false ? requestedList : TaskList.inboxID
         next.replica.tasks[draft.id] = PlanTask(id: draft.id, title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                listID: next.replica.lists[draft.listID]?.deleted == false ? draft.listID : TaskList.inboxID, estimateMinutes: estimate, notes: draft.notes,
+                                                listID: listID, estimateMinutes: estimate, notes: draft.notes,
                                                 schedule: draft.scheduled ? draft.schedule : nil, planPosition: position, revision: revision)
+        let previous = replica.relationships(for: draft.id)
+        let changedMembership = old != nil && old?.listID != listID
+        var relationships = changedMembership ? TaskRelationships() : previous
+        let original = draft.originalRelationships ?? TaskRelationships()
+        if let requested = draft.relationships, requested != original || (changedMembership && listID == draft.listID) {
+            if requestedList != draft.listID {
+                errorMessage = "This task moved to another list. Reopen it to edit its relationships."
+                return false
+            }
+            // Apply only the fields changed in this editor, preserving independent newer edits.
+            if requested.parentID != original.parentID || changedMembership { relationships.parentID = requested.parentID }
+            if requested.milestone != original.milestone || changedMembership { relationships.milestone = requested.milestone }
+            if changedMembership {
+                relationships.prerequisites = requested.prerequisites
+            } else {
+                relationships.prerequisites.subtract(original.prerequisites.subtracting(requested.prerequisites))
+                relationships.prerequisites.formUnion(requested.prerequisites.subtracting(original.prerequisites))
+            }
+        }
+        if !next.replica.isProject(listID) { relationships = TaskRelationships() }
+        if relationships != previous || (changedMembership && next.replica.planningRecords?[draft.id] != nil) {
+            let recordProject = next.replica.isProject(listID) ? listID : (next.replica.planningRecords?[draft.id]?.projectID ?? listID)
+            if next.replica.planningRecords == nil { next.replica.planningRecords = [:] }
+            let revision = next.replica.nextRevision()
+            next.replica.planningRecords?[draft.id] = TaskPlanningRecord(projectID: recordProject, relationships: relationships, revision: revision)
+            guard validateRelationships(draft.id, previous: changedMembership ? TaskRelationships() : previous, in: next.replica) else {
+                errorMessage = "Choose tasks in this project and remove circular or nested relationships."
+                return false
+            }
+        }
         if !draft.inToday, next.session?.taskID == draft.id {
             next.bank(at: now())
             next.session = nil
@@ -172,8 +230,49 @@ final class DaystrideModel: ObservableObject {
         return commit(next)
     }
 
+    private func validateRelationships(_ id: UUID, previous: TaskRelationships, in candidate: Replica) -> Bool {
+        guard let task = candidate.tasks[id] else { return false }
+        let links = candidate.relationships(for: id)
+        guard links.prerequisites.subtracting(previous.prerequisites).allSatisfy({ $0 != id && candidate.liveReference($0, in: task.listID) }) else { return false }
+        if let parent = links.parentID, parent != previous.parentID {
+            guard parent != id, candidate.liveReference(parent, in: task.listID),
+                  candidate.completions[parent] == nil,
+                  candidate.parent(of: parent) == nil,
+                  !candidate.openTasks.contains(where: { candidate.parent(of: $0.id) == id }) else { return false }
+        }
+        // Removing edges remains possible even if another offline conflict survives the repair.
+        let addedPrerequisites = !links.prerequisites.subtracting(previous.prerequisites).isEmpty
+        let addedParent = links.parentID != nil && links.parentID != previous.parentID
+        guard addedPrerequisites || addedParent else { return true }
+        return !candidate.containsDependencyCycle(from: id) &&
+            (links.parentID.map { !candidate.containsDependencyCycle(from: $0) } ?? true)
+    }
+
+    func editingDraft(_ task: PlanTask) -> TaskDraft {
+        var draft = TaskDraft(task: task)
+        draft.relationships = replica.relationships(for: task.id)
+        draft.originalRelationships = draft.relationships
+        return draft
+    }
+
+    func projectTasks(_ id: UUID) -> [PlanTask] {
+        let items = replica.tasks.values.filter { $0.listID == id && !$0.deleted }.sorted(by: taskOrder)
+        let grouped = Dictionary(grouping: items) { replica.parent(of: $0.id) }
+        let roots = grouped[nil] ?? []
+        var included: Set<UUID> = []
+        var ordered: [PlanTask] = []
+        for root in roots {
+            if included.insert(root.id).inserted { ordered.append(root) }
+            for task in grouped[root.id] ?? [] {
+                if included.insert(task.id).inserted { ordered.append(task) }
+            }
+        }
+        ordered.append(contentsOf: items.filter { !included.contains($0.id) })
+        return ordered
+    }
+
     @discardableResult
-    func saveList(id: UUID? = nil, name: String) -> Bool {
+    func saveList(id: UUID? = nil, name: String, isProject: Bool? = nil) -> Bool {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, id != TaskList.inboxID else { return false }
         var next = snapshot
@@ -181,6 +280,11 @@ final class DaystrideModel: ObservableObject {
         guard next.replica.lists[id]?.deleted != true else { return false }
         let revision = next.replica.nextRevision()
         next.replica.lists[id] = TaskList(id: id, name: name, revision: revision)
+        if let isProject, isProject != next.replica.isProject(id) {
+            if next.replica.projectRecords == nil { next.replica.projectRecords = [:] }
+            let projectRevision = next.replica.nextRevision()
+            next.replica.projectRecords?[id] = ProjectRecord(isProject: isProject, revision: projectRevision)
+        }
         next.markChanged()
         return commit(next)
     }
@@ -247,7 +351,7 @@ final class DaystrideModel: ObservableObject {
     }
 
     func start(_ id: UUID) {
-        guard plan.contains(where: { $0.id == id }) else { return }
+        guard replica.canFocus(id), plan.contains(where: { $0.id == id }) else { return }
         if session?.taskID == id, session?.pomodoro == nil {
             if let session, session.runningSince == nil, session.breakUntil == nil { resume(session.id) }
             return
@@ -262,7 +366,7 @@ final class DaystrideModel: ObservableObject {
 
     @discardableResult
     func startPomodoro(taskID: UUID?, settings: PomodoroSettings) -> Bool {
-        guard taskID.map({ id in plan.contains(where: { $0.id == id }) }) ?? true else { return false }
+        guard taskID.map({ id in replica.canFocus(id) && plan.contains(where: { $0.id == id }) }) ?? true else { return false }
         do {
             let schedule = try settings.schedule()
             var next = snapshot
@@ -369,7 +473,7 @@ final class DaystrideModel: ObservableObject {
 
     @discardableResult
     func completeTask(_ id: UUID) -> Bool {
-        guard var task = replica.openTasks.first(where: { $0.id == id }) else { return false }
+        guard replica.canComplete(id), var task = replica.openTasks.first(where: { $0.id == id }) else { return false }
         var next = snapshot
         let date = now()
         if next.session?.taskID == id {
@@ -410,24 +514,47 @@ final class DaystrideModel: ObservableObject {
         commit(next, requestSync: false)
     }
 
-    func chooseFolder() {
-        guard !storeBlocked, !isExchangeInFlight else { return }
-        let panel = NSOpenPanel()
-        panel.title = "Connect iCloud Drive"
-        panel.message = "Choose or create the same Daystride folder in iCloud Drive on each Mac."
-        panel.prompt = "Connect"
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.begin { [weak self] result in
-            guard result == .OK, let url = panel.url else { return }
-            Task { @MainActor in self?.connect(to: url) }
+    func setupSync() {
+        guard !storeBlocked, !connected, !isExchangeInFlight, !isSettingUpSync else { return }
+        isSettingUpSync = true
+        syncStatus = .syncing
+        let generation = UUID()
+        setupGeneration = generation
+        let exchange = self.exchange
+        let worker = Task.detached { try exchange.prepareDefaultFolder() }
+        setupWorker = worker
+        Task { [weak self] in
+            let result = await worker.result
+            guard let self, setupGeneration == generation, isSettingUpSync else { return }
+            setupWorker = nil
+            isSettingUpSync = false
+            switch result {
+            case .success(let url):
+                connect(to: url)
+            case .failure(let error):
+                syncStatus = .failed(error.localizedDescription)
+            }
         }
     }
 
+    func cancelSyncSetup() {
+        guard isSettingUpSync else { return }
+        setupGeneration = UUID()
+        setupWorker?.cancel()
+        setupWorker = nil
+        isSettingUpSync = false
+        syncStatus = .disconnected
+    }
+
+    // Only explicit UI actions retry a failed first-time setup. Activation and
+    // periodic retries restore existing bookmarks and never create a folder.
+    func retrySync() {
+        if connected { retry() }
+        else { setupSync() }
+    }
+
     func connect(to url: URL) {
-        guard !isExchangeInFlight else { return }
+        guard !isExchangeInFlight, !isSettingUpSync else { return }
         do {
             try exchange.validateFolder(url)
             let bookmark = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
@@ -436,7 +563,10 @@ final class DaystrideModel: ObservableObject {
             next.lastExchange = nil
             next.pendingExport = true
             next.onboardingSeen = true
-            guard commit(next, requestSync: false) else { return }
+            guard commit(next, requestSync: false) else {
+                syncStatus = .failed("Unable to save the iCloud connection. Retry when local storage is available.")
+                return
+            }
             setFolder(url)
             syncStatus = .pending
             requestExchange()
@@ -482,6 +612,7 @@ final class DaystrideModel: ObservableObject {
     }
 
     func disconnect() {
+        if isSettingUpSync { cancelSyncSetup(); return }
         guard !isExchangeInFlight else { return }
         var next = snapshot
         next.folderBookmark = nil
