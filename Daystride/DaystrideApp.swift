@@ -94,20 +94,25 @@ enum DockIconChoice: String, CaseIterable, Identifiable {
     var title: String { rawValue.capitalized }
     var assetName: String { "DockIcon" + title }
 
-    static var assetBundle: Bundle {
+    var image: NSImage? {
         #if SWIFT_PACKAGE
-        .module
+        // Swift Build compiles the catalog. Native SwiftPM copies it unchanged.
+        if let compiled = Bundle.module.image(forResource: assetName) {
+            return compiled
+        }
+        let url = Bundle.module.url(
+            forResource: "icon_512x512@2x", withExtension: "png",
+            subdirectory: "Assets.xcassets/\(assetName).imageset"
+        )
+        return url.flatMap { NSImage(contentsOf: $0) }
         #else
-        .main
+        return NSImage(named: assetName)
         #endif
     }
 
-    var image: NSImage? {
-        #if SWIFT_PACKAGE
-        Self.assetBundle.image(forResource: assetName)
-        #else
-        NSImage(named: assetName)
-        #endif
+    var preview: Image {
+        if let image { return Image(nsImage: image) }
+        return Image(systemName: "app.dashed")
     }
 }
 

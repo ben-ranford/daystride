@@ -185,8 +185,10 @@ def banned_problems(text: str, where: str) -> list[str]:
     return problems
 
 
-def is_release_please(author: str, author_type: str, head_ref: str) -> bool:
-    """Release Please's changelog body is exempt. The title is still checked."""
+def has_generated_description(author: str, author_type: str, head_ref: str) -> bool:
+    """Keep the title check for bot-generated changelogs and dependency updates."""
+    if author == "dependabot[bot]" and author_type == "Bot":
+        return head_ref.startswith("dependabot/github_actions/")
     if RELEASE_BRANCH.fullmatch(head_ref) is None:
         return False
     if author_type.casefold() == 'bot':
@@ -452,7 +454,7 @@ def problems(
 ) -> list[str]:
     found = title_problems(title)
     found.extend(banned_problems(title, 'title'))
-    if is_release_please(author, author_type, head_ref):
+    if has_generated_description(author, author_type, head_ref):
         return found
     if body is None:
         found.append('The description is missing. Fill in the pull request template.')
@@ -489,12 +491,12 @@ def main() -> None:
         if title_problems(title):
             print('title: ' + ascii(title), file=sys.stderr)
         sys.exit(1)
-    if is_release_please(
+    if has_generated_description(
         os.environ.get('PR_AUTHOR', ''),
         os.environ.get('PR_AUTHOR_TYPE', ''),
         os.environ.get('PR_HEAD_REF', ''),
     ):
-        print('PASS: release pull request title')
+        print('PASS: automated pull request title')
         return
     print('PASS: pull request title and description')
 

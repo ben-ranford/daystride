@@ -219,7 +219,7 @@ struct SyncSettings: View {
                                 dockIcons.choose(choice)
                             } label: {
                                 VStack(spacing: 7) {
-                                    Image(choice.assetName, bundle: DockIconChoice.assetBundle)
+                                    choice.preview
                                         .resizable().scaledToFit().frame(width: 56, height: 56)
                                         .frame(width: 68, height: 68)
                                         .overlay(RoundedRectangle(cornerRadius: 12)
