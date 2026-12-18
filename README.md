@@ -24,7 +24,19 @@
 - Configure task-linked or standalone Pomodoro sessions with fixed blocks, classic intervals, balanced work, or a fixed total duration. Preview every phase and end time before starting.
 - Choose Letter, Enamel, or Runner as your local Dock icon in Settings. Letter is the default.
 - Review completed tasks and elapsed work in History.
+- Capture and control focus from the menu bar, including when the planner window is closed.
+- Organize projects with subtasks, prerequisites and milestones.
 - Work offline and optionally synchronize tasks, lists and history through an iCloud Drive folder.
+
+## Daily workflow
+
+Use the menu bar timer to see the current phase and control the session while working in another app. Open Quick capture from the menu or press Control-Shift-Space. Enter a task title and estimate, select its list, and optionally add it to Today. Press Return to save or Escape to discard the draft. The global shortcut can be disabled in Settings, and the menu remains available if the shortcut conflicts with another application.
+
+Enable focus alerts and optional sound in Settings. Daystride requests macOS notification permission only when you enable alerts and queues up to 32 future phase boundaries. If you quit, only the already queued boundaries can deliver until you relaunch. The alerts use generic text. A standard task timer keeps running when the estimate expires.
+
+## Projects
+
+Create a project from the list sidebar and organize its tasks with one level of subtasks, prerequisite links, and milestones. Use the project view to see readiness and progress. Completing prerequisites makes successors available. You decide which tasks to move into Today. Blocked tasks and milestones cannot start focus sessions, and a milestone marks completion without timed work. Resolve conflicting dependency links in the project editor if concurrent changes create a cycle.
 
 ## Pomodoro
 
@@ -59,11 +71,15 @@ Reuse the same isolated directory to verify timer and Dock icon preference resto
 
 ## iCloud Drive
 
-Choose **Connect…** on first launch or in Settings. Select or create a Daystride folder in iCloud Drive and choose that same folder on each Mac. The app writes a separate versioned replica file for each installation. Disconnecting leaves those files and local tasks intact. You can continue offline and retry later. The Settings status reports the last exchange with the local iCloud Drive folder.
+Choose **Set Up Sync** on first launch or in Settings. Daystride creates or reuses its own Daystride folder in iCloud Drive on each Mac signed into the same account. Existing connections keep their original folders. If iCloud Drive is unavailable, enable it in System Settings and retry. The app writes a separate versioned replica file for each installation. Disconnecting leaves those files and local tasks intact. You can continue offline and retry later. The Settings status reports the last exchange with the local iCloud Drive folder.
 
 Records use deterministic revision ordering when two Macs concurrently edit the same task or list. Independent edits merge. Deletions and completions are retained, and cumulative work seconds merge by device. The live timer stays on the Mac where it is running. Local snapshots are stored atomically in Application Support and unreadable data is preserved.
 
-Cross-device convergence and offline recovery are exercised using isolated local folders in automated tests. Real iCloud transport across two signed-in Macs requires access to both devices and their shared folder.
+Cross-device convergence and offline recovery are exercised using isolated local folders in automated tests. Update both Macs to a project-capable version before editing project plans. Older versions can still read ordinary tasks but do not enforce project prerequisites.
+
+To verify real iCloud transport, use two Macs signed into a dedicated test iCloud account with disposable local data directories. Set up sync on both Macs. Create a task on each Mac, disconnect from the network on one and edit different task titles on each. Reconnect and refresh both copies. Check that both tasks and changes converge, then complete a prerequisite on one Mac and verify that its successor becomes ready on the other. Complete a task remotely while its timer is active on the second Mac and check that the timer stops. After disconnecting both test installations, remove the test account’s Daystride folder when testing is finished.
+
+Real two-Mac transport requires both devices. See [RELEASING.md](RELEASING.md) for the distribution workflow.
 
 ## Contributing
 

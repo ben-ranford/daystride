@@ -82,7 +82,8 @@ struct FocusInspector: View {
             }.padding(12)
             Divider()
             TimelineView(.periodic(from: .now, by: 1)) { context in
-                let task = model.session != nil ? model.activeTask : model.replica.openTasks.first { $0.id == selected } ?? model.plan.first
+                let task = model.session != nil ? model.activeTask :
+                    (selected == nil ? model.plan.first : selected.flatMap { model.replica.tasks[$0] }.flatMap { $0.deleted ? nil : $0 })
                 if model.session != nil || task != nil {
                     focus(task, at: context.date)
                 } else {
@@ -103,7 +104,9 @@ struct FocusInspector: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(task?.title ?? "Standalone Pomodoro").font(.headline).lineLimit(2)
                 Text(presentation.cursor.map { "Pomodoro · " + $0.schedule.settings.strategy.title } ??
-                     task.map { "\(model.listName($0.listID)) · \($0.estimateMinutes)m estimate" } ?? "")
+                     task.map { model.replica.relationships(for: $0.id).milestone
+                        ? model.listName($0.listID)
+                        : "\(model.listName($0.listID)) · \($0.estimateMinutes)m estimate" } ?? "")
                     .font(.caption).foregroundStyle(.secondary)
                 if presentation.active {
                     TimerReadout(presentation: presentation, compact: false)
@@ -117,7 +120,14 @@ struct FocusInspector: View {
                         Text("\(next.title) · \(next.estimateMinutes)m")
                     }
                 } else if let task {
-                    if task.planPosition != nil {
+                    if model.replica.completions[task.id] != nil {
+                        Label("Complete", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+                    } else if let reason = model.replica.blockedReason(for: task.id) {
+                        Text(reason).foregroundStyle(.secondary)
+                    } else if model.replica.relationships(for: task.id).milestone {
+                        Text("Milestone · no focus timer").foregroundStyle(.secondary)
+                        Button("Complete milestone") { _ = model.completeTask(task.id) }
+                    } else if task.planPosition != nil {
                         Button("Start Timer") { model.start(task.id) }.buttonStyle(.borderedProminent)
                         Button("Pomodoro…") { configurePomodoro(task) }
                     } else {
