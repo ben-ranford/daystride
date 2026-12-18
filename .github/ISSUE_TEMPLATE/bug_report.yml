@@ -1,0 +1,66 @@
+name: Bug report
+description: A problem in the Daystride Mac app.
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe what Daystride did. Vulnerability details belong in [GitHub Security Advisories](https://github.com/ben-ranford/daystride/security/advisories/new), not in this form.
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      description: Apple menu → About This Mac.
+      placeholder: 15.1 (24B83)
+    validations:
+      required: true
+  - type: input
+    id: daystride-version
+    attributes:
+      label: Daystride version
+      description: Settings or About Daystride. Include the build number when you have it.
+      placeholder: 1.0.0 (1)
+    validations:
+      required: true
+  - type: input
+    id: mac-model
+    attributes:
+      label: Mac model
+      description: The model name from About This Mac.
+      placeholder: MacBook Pro (16-inch, 2023)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you did before the problem showed up.
+      placeholder: |
+        1. Select a task in Today.
+        2. Start a Pomodoro.
+        3. Pause the timer.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: What you expected Daystride to show or do.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+      description: What Daystride showed or did instead.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Console output, a crash report, or anything Daystride printed. Remove personal information, task titles and iCloud paths. Leave this empty if you have none.
+      render: shell
+    validations:
+      required: false

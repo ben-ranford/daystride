@@ -1,0 +1,52 @@
+name: Build and test
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the app in its Xcode host
+        run: |
+          xcodebuild -project Daystride.xcodeproj -scheme Daystride -configuration Debug \
+            -destination 'platform=macOS' -derivedDataPath DerivedData \
+            -enableCodeCoverage YES -resultBundlePath "$RUNNER_TEMP/DaystrideTests.xcresult" \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 build test
+      - name: Report line coverage
+        run: |
+          python3 scripts/check_coverage_floor.py \
+            --xcresult "$RUNNER_TEMP/DaystrideTests.xcresult" --floor .github/coverage-floor.json
+      - name: Test with Swift Package Manager
+        run: swift test
+      - name: Build and verify Release
+        run: |
+          xcodebuild -project Daystride.xcodeproj -scheme Daystride -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath DerivedData CODE_SIGN_IDENTITY=- build
+          app=DerivedData/Build/Products/Release/Daystride.app
+          codesign --verify --deep --strict "$app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$(cat version.txt)"
+      - name: Package the local test build
+        if: github.event_name == 'pull_request'
+        run: ditto -c -k --keepParent DerivedData/Build/Products/Release/Daystride.app Daystride.app.zip
+      - name: Upload the local test build
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Daystride-app-pr
+          path: Daystride.app.zip
+          retention-days: 7
+          if-no-files-found: error

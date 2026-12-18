@@ -1,0 +1,35 @@
+# Generated products and developer state
+/build/
+.build/
+.swiftpm/
+DerivedData/
+*.xcresult/
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+.DS_Store
+__pycache__/
+*.pyc
+.omx/
+.omx-state-locks/
+.omx-state-locks.identity.json
+.codex/
+*.local.md
+
+# Secrets and signing material
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.pem
+*.key
+*.cer
+*.p8
+*.mobileprovision
+*.provisionprofile
+*_key.ed25519
+*private*ed25519*
+*ed25519*private*
+*.local.json
+*.local.xcconfig

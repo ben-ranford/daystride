@@ -1,0 +1,280 @@
+// !$*UTF8*$!
+{ archiveVersion = 1; classes = {}; objectVersion = 56; objects = {
+    DAA100000000000000000003 = {
+        isa = PBXFileReference;
+        lastKnownFileType = text.xcconfig;
+        path = Config/Version.xcconfig;
+        sourceTree = "<group>";
+    };
+    DAA100000000000000000001 = {
+        isa = PBXFileReference;
+        lastKnownFileType = folder.assetcatalog;
+        path = Assets.xcassets;
+        sourceTree = "<group>";
+    };
+    DAA100000000000000000002 = {
+        isa = PBXBuildFile;
+        fileRef = DAA100000000000000000001;
+    };
+	850053C921AAAD9B27CDDFFF = {
+		isa = PBXFileReference;
+		lastKnownFileType = sourcecode.swift;
+		path = "DaystrideApp.swift";
+		sourceTree = "<group>";
+	};
+	F83BB5210A0D48ADBB9654F8 = {
+		isa = PBXFileReference;
+		lastKnownFileType = sourcecode.swift;
+		path = "DaystrideModel.swift";
+		sourceTree = "<group>";
+	};
+	355CCD722087BCB7CF0D6760 = {
+		isa = PBXFileReference;
+		lastKnownFileType = sourcecode.swift;
+		path = "Editors.swift";
+		sourceTree = "<group>";
+	};
+	9A18DD3AA14B635EA7A5F49A = {
+		isa = PBXFileReference;
+		lastKnownFileType = sourcecode.swift;
+		path = "FocusViews.swift";
+		sourceTree = "<group>";
+	};
+	8B45898EAC837281D0F12190 = {
+		isa = PBXFileReference;
+		lastKnownFileType = sourcecode.swift;
+		path = "Models.swift";
+		sourceTree = "<group>";
+	};
+	FBDB1E9813F65E88806F35EF = {
+		isa = PBXFileReference;
+		lastKnownFileType = sourcecode.swift;
+		path = "PlannerView.swift";
+		sourceTree = "<group>";
+	};
+	70DB3277AAB56432FE7A1B48 = {
+		isa = PBXFileReference;
+		lastKnownFileType = sourcecode.swift;
+		path = "ReplicaExchange.swift";
+		sourceTree = "<group>";
+	};
+	6CE1CC761B1AC7DAFFC4F36D = {
+		isa = PBXFileReference;
+		lastKnownFileType = sourcecode.swift;
+		path = "Storage.swift";
+		sourceTree = "<group>";
+	};
+	6D8E5F96C3BB8C4B3174C13B = {
+		isa = PBXFileReference;
+		lastKnownFileType = sourcecode.swift;
+		path = "DaystrideTests.swift";
+		sourceTree = "<group>";
+	};
+	BE7E1D0445B8638E9F94D853 = {
+		isa = PBXFileReference;
+		explicitFileType = wrapper.application;
+		includeInIndex = 0;
+		path = Daystride.app;
+		sourceTree = BUILT_PRODUCTS_DIR;
+	};
+	E05FCB614AB36FDEE72EE1F2 = {
+		isa = PBXFileReference;
+		explicitFileType = wrapper.cfbundle;
+		includeInIndex = 0;
+		path = DaystrideTests.xctest;
+		sourceTree = BUILT_PRODUCTS_DIR;
+	};
+	03AAC6582B3CD21E3658DE74 = {
+		isa = PBXGroup;
+		children = (DAA100000000000000000001, 850053C921AAAD9B27CDDFFF, F83BB5210A0D48ADBB9654F8, 355CCD722087BCB7CF0D6760, 9A18DD3AA14B635EA7A5F49A, 8B45898EAC837281D0F12190, FBDB1E9813F65E88806F35EF, 70DB3277AAB56432FE7A1B48, 6CE1CC761B1AC7DAFFC4F36D);
+		path = Daystride;
+		sourceTree = "<group>";
+	};
+	6B4E0681D54B1DF46FEFB649 = {
+		isa = PBXBuildFile;
+		fileRef = 850053C921AAAD9B27CDDFFF;
+	};
+	DCAE3A43076E66FFF43292AD = {
+		isa = PBXBuildFile;
+		fileRef = F83BB5210A0D48ADBB9654F8;
+	};
+	BB46762491C497670662F6F6 = {
+		isa = PBXBuildFile;
+		fileRef = 355CCD722087BCB7CF0D6760;
+	};
+	991DDC8174D079EDEB881340 = {
+		isa = PBXBuildFile;
+		fileRef = 9A18DD3AA14B635EA7A5F49A;
+	};
+	A68EBB4C514EFC8C94CA197C = {
+		isa = PBXBuildFile;
+		fileRef = 8B45898EAC837281D0F12190;
+	};
+	87C8260D985854549FDBA3F2 = {
+		isa = PBXBuildFile;
+		fileRef = FBDB1E9813F65E88806F35EF;
+	};
+	C0B784FC3529495158657D8D = {
+		isa = PBXBuildFile;
+		fileRef = 70DB3277AAB56432FE7A1B48;
+	};
+	CD3504400EBE2964357EB455 = {
+		isa = PBXBuildFile;
+		fileRef = 6CE1CC761B1AC7DAFFC4F36D;
+	};
+	8C7921906440F10A01B254C8 = {
+		isa = PBXSourcesBuildPhase;
+		buildActionMask = 2147483647;
+		files = (6B4E0681D54B1DF46FEFB649, DCAE3A43076E66FFF43292AD, BB46762491C497670662F6F6, 991DDC8174D079EDEB881340, A68EBB4C514EFC8C94CA197C, 87C8260D985854549FDBA3F2, C0B784FC3529495158657D8D, CD3504400EBE2964357EB455);
+		runOnlyForDeploymentPostprocessing = 0;
+	};
+	49D794FEB765789C635D058E = {
+		isa = PBXFrameworksBuildPhase;
+		buildActionMask = 2147483647;
+		files = ();
+		runOnlyForDeploymentPostprocessing = 0;
+	};
+	688E4E69263E5941FC767F6C = {
+		isa = PBXResourcesBuildPhase;
+		buildActionMask = 2147483647;
+		files = (DAA100000000000000000002);
+		runOnlyForDeploymentPostprocessing = 0;
+	};
+	C7EB93722D59C114A291DFCC = {
+		isa = PBXGroup;
+		children = (6D8E5F96C3BB8C4B3174C13B);
+		path = DaystrideTests;
+		sourceTree = "<group>";
+	};
+	A90511966881B21D5D988EE9 = {
+		isa = PBXBuildFile;
+		fileRef = 6D8E5F96C3BB8C4B3174C13B;
+	};
+	C55BD7F9D41F35D66AE42482 = {
+		isa = PBXSourcesBuildPhase;
+		buildActionMask = 2147483647;
+		files = (A90511966881B21D5D988EE9);
+		runOnlyForDeploymentPostprocessing = 0;
+	};
+	B2BE940E5F4D93B39BE00B1A = {
+		isa = PBXFrameworksBuildPhase;
+		buildActionMask = 2147483647;
+		files = ();
+		runOnlyForDeploymentPostprocessing = 0;
+	};
+	063EFAEAB0A6D141FC5E2D66 = {
+		isa = PBXResourcesBuildPhase;
+		buildActionMask = 2147483647;
+		files = ();
+		runOnlyForDeploymentPostprocessing = 0;
+	};
+	FBDC4F23F93125BBEEAE800C = {
+		isa = PBXGroup;
+		children = (BE7E1D0445B8638E9F94D853, E05FCB614AB36FDEE72EE1F2);
+		name = Products;
+		sourceTree = "<group>";
+	};
+	B28B7AF69320201D1CF206EB = {
+		isa = PBXGroup;
+		children = (DAA100000000000000000003, 03AAC6582B3CD21E3658DE74, C7EB93722D59C114A291DFCC, FBDC4F23F93125BBEEAE800C);
+		sourceTree = "<group>";
+	};
+	89E1FD6268CC0F221A2BE178 = {
+		isa = XCBuildConfiguration;
+		buildSettings = { SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 5.0; CODE_SIGN_STYLE = Automatic; CODE_SIGN_IDENTITY = "-"; ENABLE_HARDENED_RUNTIME = YES; CLANG_ENABLE_MODULES = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_TESTABILITY = YES; };
+		name = Debug;
+	};
+	E6DE6C99132752C914FEF632 = {
+		isa = XCBuildConfiguration;
+		buildSettings = { SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 5.0; CODE_SIGN_STYLE = Automatic; CODE_SIGN_IDENTITY = "-"; ENABLE_HARDENED_RUNTIME = YES; CLANG_ENABLE_MODULES = YES; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; };
+		name = Release;
+	};
+	FBD3510CED826C9DAA696E48 = {
+		isa = XCConfigurationList;
+		buildConfigurations = (89E1FD6268CC0F221A2BE178, E6DE6C99132752C914FEF632);
+		defaultConfigurationIsVisible = 0;
+		defaultConfigurationName = Release;
+	};
+	E9B2E96ABC5F6856F2BE79CF = {
+		isa = XCBuildConfiguration;
+		baseConfigurationReference = DAA100000000000000000003;
+		buildSettings = { PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = dev.ranford.Daystride; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity"; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_TESTABILITY = YES; };
+		name = Debug;
+	};
+	5A8C91857F674E16E2724F47 = {
+		isa = XCBuildConfiguration;
+		baseConfigurationReference = DAA100000000000000000003;
+		buildSettings = { PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = dev.ranford.Daystride; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity"; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; };
+		name = Release;
+	};
+	3ADB3100893F0122E432328D = {
+		isa = XCConfigurationList;
+		buildConfigurations = (E9B2E96ABC5F6856F2BE79CF, 5A8C91857F674E16E2724F47);
+		defaultConfigurationIsVisible = 0;
+		defaultConfigurationName = Release;
+	};
+	FCB48D8F88BCDB0ED9FADFD7 = {
+		isa = XCBuildConfiguration;
+		buildSettings = { PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = dev.ranford.DaystrideTests; GENERATE_INFOPLIST_FILE = YES; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Daystride.app/Contents/MacOS/Daystride"; BUNDLE_LOADER = "$(TEST_HOST)"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_TESTABILITY = YES; };
+		name = Debug;
+	};
+	942EEBBACD6C88CAE7F29B29 = {
+		isa = XCBuildConfiguration;
+		buildSettings = { PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = dev.ranford.DaystrideTests; GENERATE_INFOPLIST_FILE = YES; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Daystride.app/Contents/MacOS/Daystride"; BUNDLE_LOADER = "$(TEST_HOST)"; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; };
+		name = Release;
+	};
+	57950A58A4374066B2AF45DD = {
+		isa = XCConfigurationList;
+		buildConfigurations = (FCB48D8F88BCDB0ED9FADFD7, 942EEBBACD6C88CAE7F29B29);
+		defaultConfigurationIsVisible = 0;
+		defaultConfigurationName = Release;
+	};
+	4F6027D858B72CC70E5CC8E9 = {
+		isa = PBXNativeTarget;
+		buildConfigurationList = 3ADB3100893F0122E432328D;
+		buildPhases = (8C7921906440F10A01B254C8, 49D794FEB765789C635D058E, 688E4E69263E5941FC767F6C);
+		buildRules = ();
+		dependencies = ();
+		name = Daystride;
+		productName = Daystride;
+		productReference = BE7E1D0445B8638E9F94D853;
+		productType = "com.apple.product-type.application";
+	};
+	D799BAE6088A90139B415FCC = {
+		isa = PBXContainerItemProxy;
+		containerPortal = 98F54143AB4E86B28C3AFEE0;
+		proxyType = 1;
+		remoteGlobalIDString = 4F6027D858B72CC70E5CC8E9;
+		remoteInfo = Daystride;
+	};
+	E9FAD0C6CD43534327C0AF90 = {
+		isa = PBXTargetDependency;
+		target = 4F6027D858B72CC70E5CC8E9;
+		targetProxy = D799BAE6088A90139B415FCC;
+	};
+	0A06C5E2DA34E686D888A695 = {
+		isa = PBXNativeTarget;
+		buildConfigurationList = 57950A58A4374066B2AF45DD;
+		buildPhases = (C55BD7F9D41F35D66AE42482, B2BE940E5F4D93B39BE00B1A, 063EFAEAB0A6D141FC5E2D66);
+		buildRules = ();
+		dependencies = (E9FAD0C6CD43534327C0AF90);
+		name = DaystrideTests;
+		productName = DaystrideTests;
+		productReference = E05FCB614AB36FDEE72EE1F2;
+		productType = "com.apple.product-type.bundle.unit-test";
+	};
+	98F54143AB4E86B28C3AFEE0 = {
+		isa = PBXProject;
+		attributes = { LastSwiftUpdateCheck = 2730; LastUpgradeCheck = 2730; TargetAttributes = { 0A06C5E2DA34E686D888A695 = { TestTargetID = 4F6027D858B72CC70E5CC8E9; }; }; };
+		buildConfigurationList = FBD3510CED826C9DAA696E48;
+		compatibilityVersion = "Xcode 14.0";
+		developmentRegion = en;
+		hasScannedForEncodings = 0;
+		knownRegions = (en, Base);
+		mainGroup = B28B7AF69320201D1CF206EB;
+		productRefGroup = FBDC4F23F93125BBEEAE800C;
+		projectDirPath = "";
+		projectRoot = "";
+		targets = (4F6027D858B72CC70E5CC8E9, 0A06C5E2DA34E686D888A695);
+	};
+}; rootObject = 98F54143AB4E86B28C3AFEE0; }
